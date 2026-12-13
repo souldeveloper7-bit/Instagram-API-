@@ -1,4 +1,6 @@
 import http from "node:http";
+import { readFileSync } from "node:fs";
+const homepage = readFileSync(new URL("./public/index.html", import.meta.url));
 import instagramApi from "@jerrycoder/instagram-api";
 const { instagram } = instagramApi;
 const port = Number(process.env.PORT || 10000);
@@ -8,8 +10,12 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(body));
   };
   const u = new URL(req.url, "http://localhost");
+  if (u.pathname === "/" && (req.method === "GET" || req.method === "HEAD")) {
+    res.writeHead(200, {"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-cache","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https://dl.snapcdn.app; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
+    return res.end(req.method === "HEAD" ? undefined : homepage);
+  }
   if (req.method !== "GET") return send(405, { success: false, error: "Method not allowed" });
-  if (u.pathname === "/" || u.pathname === "/health") return send(200, { success: true, service: "Instagram API", status: "online" });
+  if (u.pathname === "/health") return send(200, { success: true, service: "Instagram API", status: "online" });
   if (u.pathname !== "/api/instagram") return send(404, { success: false, error: "Not found" });
   const raw = u.searchParams.get("url");
   if (!raw) return send(400, { success: false, error: "URL required" });
