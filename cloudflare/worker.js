@@ -31,7 +31,7 @@ async function telegramRequest(env,method,body={},timeout=20000) {
   const url="https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN.trim()+"/"+method;
   const form=new URLSearchParams();
   for(const [key,value] of Object.entries(body)) if(value!==undefined) form.set(key,typeof value==="object"?JSON.stringify(value):String(value));
-  const opts=isGet?{method:"GET",redirect:"manual"}:{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},body:form.toString(),redirect:"manual"};
+  const opts=isGet?{method:"GET",redirect:"manual"}:body.rich_message?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),redirect:"manual"}:{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},body:form.toString(),redirect:"manual"};
   const tries=idempotent?2:1;
   let failure;
   for(let i=0;i<tries;i++){
@@ -146,7 +146,7 @@ async function uploadReelFile(env,chat,url,mode="video",replyId) {
 
 
 
-const BOT_RELEASE="4.1";
+const BOT_RELEASE="4.2";
 const BOT_COMMANDS=[{command:"start",description:"Open dashboard"},{command:"menu",description:"Main dashboard"},{command:"help",description:"Download guide"},{command:"limits",description:"Transfer limits"},{command:"ping",description:"Bot status"},{command:"about",description:"About the bot"},{command:"retry",description:"Reply to a Reel link to retry"},{command:"privacy",description:"Privacy information"},{command:"file",description:"Send Reel as an MP4 document"},{command:"video",description:"Send Reel as a playable video"},{command:"stats",description:"Temporary session statistics"}];
 const clearedKeyboards=new Map();
 const activeChats=new Set(),recentUpdates=new Map(),recentChats=new Map();
@@ -163,18 +163,15 @@ const replyTo=id=>Number.isSafeInteger(id)?{reply_parameters:{message_id:id,allo
 function remember(map,key,now){map.set(key,now);if(map.size>512)map.delete(map.keys().next().value);}
 const button=(text,page,style="primary")=>({text,callback_data:"v4:"+page,style});
 function inlineMenu(page){
-  const home=button("⌂ Main menu","menu","primary");
-  const close=button("✕ Close","close","danger");
   if(page==="menu")return {inline_keyboard:[
-    [button("⬇ Download Reel","download","success")],
-    [button("▶ Video mode","video","success"),button("📎 File mode","file","primary")],
-    [button("📖 Guide","help"),button("📦 Limits","limits")],
-    [button("⚡ Status","ping"),button("📊 Session","stats")],
-    [button("🔐 Privacy","privacy"),button("ℹ About","about")],
-    [{text:"🌐 Open downloader",web_app:{url:ORIGIN},style:"primary"}],
-    [close]
+    [button("⬇ DOWNLOAD REEL","download","success")],
+    [button("📖 HELP & COMMANDS","help"),button("✨ FEATURES","features")],
+    [button("▶ VIDEO","video","primary"),button("📎 MP4 FILE","file","primary")],
+    [button("⚡ STATUS","ping"),button("📊 SESSION","stats")],
+    [{text:"🌐 WEBSITE",web_app:{url:ORIGIN},style:"primary"},button("ℹ ABOUT","about")]
   ]};
-  return {inline_keyboard:[[button("⬇ Download Reel","download","success")],[home,close]]};
+  if(page==="features")return {inline_keyboard:[[button("📦 LIMITS","limits"),button("🔐 PRIVACY","privacy")],[button("⌂ MAIN MENU","menu")]]};
+  return {inline_keyboard:[[button("⬇ DOWNLOAD REEL","download","success")],[button("⌂ MAIN MENU","menu"),button("✕ CLOSE","close","danger")]]};
 }
 async function removeOldKeyboard(env,chat){
   if(Date.now()-(clearedKeyboards.get(chat)||0)<600000)return;
@@ -187,13 +184,17 @@ function richHTML(text){
 }
 function explicitFailure(r){return !r.ok&&[400,404,405,501].includes(r.telegram_code||r.http_status);}
 async function rich(env,chat,text,extra={},nativeHtml){
-  const args={chat_id:chat,rich_message:{html:nativeHtml||richHTML(text)},...extra};
-  let r=await telegramRequest(env,"sendRichMessage",args);
+  const input=typeof nativeHtml==="object"&&nativeHtml?.blocks?{blocks:nativeHtml.blocks}:{html:nativeHtml||richHTML(text)};
+  let r=await telegramRequest(env,"sendRichMessage",{chat_id:chat,rich_message:input,...extra});
   if(r.ok)return {...r.result,__native:true};
   if(!explicitFailure(r))return null;
-  const fallback={...extra,parse_mode:"HTML"};
-  // Preserve modern button styles even when native rich message is unavailable.
-  return message(env,chat,text,fallback);
+  if(input.blocks&&typeof nativeHtml.fallbackHtml==="string"){
+    r=await telegramRequest(env,"sendRichMessage",{chat_id:chat,rich_message:{html:nativeHtml.fallbackHtml},...extra});
+    if(r.ok)return {...r.result,__native:true};
+    if(!explicitFailure(r))return null;
+  }
+  console.warn("native_rich_fallback",r.telegram_code||r.http_status||0);
+  return message(env,chat,text,{...extra,parse_mode:"HTML"});
 }
 async function progress(env,chat,status,text,markup){
   if(status?.message_id){
@@ -225,34 +226,56 @@ async function registerMenu(env){
   })();
   try{await menuRegistration;}finally{menuRegistration=null;}
 }
+const dashboardRows=[
+  ["📥 DOWNLOAD","Public Reels straight to chat"],
+  ["🎬 VIDEO","Playable MP4 with streaming"],
+  ["📎 FILE","MP4 as a document"],
+  ["⚡ ENGINE","Direct transfer and repeat-file reuse"],
+  ["🔄 RETRY","One-tap retry on failed transfers"]
+];
+const ptext=text=>({type:"paragraph",text});
+const boldText=text=>({type:"bold",text});
+function dashboard(name){
+  const blocks=[
+    {type:"heading",size:3,text:"🎬 YASH DOWNLOADER ✨"},
+    ptext(["👋 Hey ",boldText(name),"! Your Instagram Reels, right here in Telegram."]),
+    {type:"table",is_bordered:true,cells:dashboardRows.map(([label,desc])=>[{text:boldText(label),valign:"middle"},{text:desc,valign:"middle"}])},
+    {type:"details",summary:boldText("🚀 HOW TO START"),blocks:[ptext("1. Copy a public Reel link you own or have permission to download."),ptext("2. Paste it in this chat."),ptext("3. Receive your video or MP4 file directly.")]},
+    {type:"details",summary:boldText("📖 QUICK COMMANDS"),blocks:[ptext("/video — playable MP4"),ptext("/file — MP4 document"),ptext("/retry — reply to the original Reel"),ptext("/stats — session statistics"),ptext("/menu — main dashboard")]},
+    {type:"footer",text:"DIRECT · SMOOTH · YASH V4.2"}
+  ];
+  const h="<h3>🎬 YASH DOWNLOADER ✨</h3><p>👋 Hey <b>"+htmlEscape(name)+"</b>! Your Instagram Reels, right here in Telegram.</p><table bordered>"+dashboardRows.map(([l,d])=>"<tr><td><b>"+htmlEscape(l)+"</b></td><td>"+htmlEscape(d)+"</td></tr>").join("")+"</table><details><summary>🚀 HOW TO START</summary><p>Copy an authorized public Reel link, paste it here and receive your MP4 directly.</p></details><details><summary>📖 QUICK COMMANDS</summary><p>/video — playable MP4</p><p>/file — MP4 document</p><p>/retry — retry a Reel</p><p>/stats — session statistics</p><p>/menu — main dashboard</p></details><footer>DIRECT · SMOOTH · YASH V4.2</footer>";
+  return {text:"🎬 <b>YASH DOWNLOADER ✨</b>\n\n👋 Hey <b>"+htmlEscape(name)+"</b>! Your Instagram Reels, right here in Telegram.\n\n"+dashboardRows.map(([l,d])=>"<b>"+htmlEscape(l)+"</b> — "+htmlEscape(d)).join("\n")+"\n\n<blockquote expandable>🚀 HOW TO START\nCopy an authorized public Reel link, paste it here and receive your MP4 directly.</blockquote>\n<blockquote expandable>📖 QUICK COMMANDS\n/video — playable MP4\n/file — MP4 document\n/retry — retry a Reel\n/stats — session statistics\n/menu — main dashboard</blockquote>\nDIRECT · SMOOTH · YASH V4.2",html:{blocks,fallbackHtml:h}};
+}
 function screen(page,name,chat){
-  const title="🎬 YASH REEL DOWNLOADER";
-  if(page==="menu")return {text:title+"\n<b>V4.1 • Native Rich Messages</b>\n\nWelcome, <b>"+htmlEscape(name)+"</b>!\n\nSend an authorized public Instagram Reel URL. Receive the MP4 right here.\n\nChoose an option below.",html:"<h1>"+title+"</h1><p><mark>V4.1 • Cloudflare Edition</mark></p><hr/><p>Welcome, <b>"+htmlEscape(name)+"</b>!</p><p>Paste an authorized public Instagram Reel URL to receive the MP4 in this chat.</p><table bordered><tr><th>Delivery</th><th>Format</th></tr><tr><td>Direct chat</td><td>MP4</td></tr><tr><td>Progress</td><td>3 stages</td></tr></table><details><summary>Quick guide</summary><p>Copy the Reel link, paste it here, and check the transfer status.</p></details><footer>Choose an option below</footer>"};
+  if(page==="menu")return dashboard(name);
+  if(page==="features")return {text:"✨ <b>FEATURES</b>\n\n"+dashboardRows.map(([l,d])=>"<b>"+htmlEscape(l)+"</b> — "+htmlEscape(d)).join("\n")+"\n\nKnown-size transfers up to 49 MB; unknown-size up to 16 MB.",html:"<h3>✨ FEATURES</h3><table bordered>"+dashboardRows.map(([l,d])=>"<tr><td><b>"+htmlEscape(l)+"</b></td><td>"+htmlEscape(d)+"</td></tr>").join("")+"</table><footer>Provider and runtime limits apply.</footer>"};
   if(page==="video")return {text:"▶ <b>VIDEO MODE</b>\nSend /video followed by your authorized public Reel URL. The normal pasted link also uses playable video mode."};
   if(page==="file")return {text:"📎 <b>FILE MODE</b>\nSend /file followed by your authorized public Reel URL to receive the MP4 as a document."};
   if(page==="download")return {text:"📥 <b>READY TO DOWNLOAD</b>\nPaste a public Instagram Reel link you own or have permission to save.\n<code>https://www.instagram.com/reel/…</code>"};
   if(page==="help")return {text:"📖 <b>DOWNLOAD GUIDE</b>\n1. Copy your authorized public Reel URL.\n2. Paste it here.\n3. Receive the MP4.\n\nReply to the original Reel with /retry if it fails.",html:"<h2>📖 Download guide</h2><ol><li>Copy an authorized public Reel link.</li><li>Paste it in this chat.</li><li>Receive the MP4 directly.</li></ol><details><summary>Troubleshooting</summary><p>Check the URL, try a shorter video, or reply to the original link with /retry.</p></details>"};
   if(page==="limits")return {text:"📦 <b>TRANSFER LIMITS</b>\nKnown size: 49 MB\nUnknown size: 16 MB\nPublic Reels only.\nSlow transfers may fail.",html:"<h2>📦 Transfer limits</h2><table bordered striped><tr><th>Transfer</th><th>Limit</th></tr><tr><td>Known file size</td><td>49 MB</td></tr><tr><td>Unknown size</td><td>16 MB</td></tr><tr><td>Input</td><td>Public Reels</td></tr></table><footer>Provider and runtime timeouts can apply.</footer>"};
-  if(page==="ping")return {text:"⚡ <b>SYSTEM STATUS</b>\nBot: Online\nRuntime: Cloudflare Workers\nVersion: 4.1\nDelivery: Direct MP4\nThis tests the bot, not media availability."};
+  if(page==="ping")return {text:"⚡ <b>SYSTEM STATUS</b>\nBot: Online\nRuntime: Cloudflare Workers\nVersion: 4.2\nDelivery: Direct MP4\nThis tests the bot, not media availability."};
   if(page==="stats"){const s=statFor(chat);return {text:"📊 <b>SESSION STATISTICS</b>\nSuccessful: "+s.success+"\nFailed: "+s.failed+"\nDelivered: "+(s.bytes/1000000).toFixed(2)+" MB\n\n<i>Temporary per-instance data; resets when the Worker restarts.</i>"};}
   if(page==="privacy")return {text:"🔐 <b>PRIVACY</b>\nThe bot processes the Reel URL and Telegram chat ID to deliver the video. It retains short-lived file references and session counters in Worker memory, without a persistent download-history database. Telegram and the media provider process requests under their own policies. Only share authorized public content."};
-  return {text:"ℹ️ <b>ABOUT YASH</b>\nVersion 4.1 • Cloudflare Workers\nNative rich messages with HTML fallback.\nIndependent tool for authorized public content."};
+  return {text:"ℹ️ <b>ABOUT YASH</b>\nVersion 4.2 • Cloudflare Workers\nNative rich messages with HTML fallback.\nIndependent tool for authorized public content."};
 }
 async function showScreen(env,chat,page,name,edit){
   const s=screen(page,name,chat),markup=inlineMenu(page);
   if(edit?.message_id){
-    const payload=edit.rich_message?{rich_message:{html:s.html||richHTML(s.text)}}:{text:s.text,parse_mode:"HTML",link_preview_options:{is_disabled:true}};
+    const nativeInput=typeof s.html==="object"?{blocks:s.html.blocks}:{html:s.html||richHTML(s.text)};
+    const payload=edit.rich_message?{rich_message:nativeInput}:{text:s.text,parse_mode:"HTML",link_preview_options:{is_disabled:true}};
     const result=await telegramRequest(env,"editMessageText",{chat_id:chat,message_id:edit.message_id,reply_markup:markup,...payload});
     if(result.ok||!explicitFailure(result))return;
   }
-  if(!callbackReady){await rich(env,chat,s.text+"\n\nUse /menu to reconnect the interactive menu, or /help and /file.",{},s.html? s.html+"<p>Use /menu to reconnect the interactive menu.</p>":undefined);return;}
+  if(!callbackReady){await rich(env,chat,s.text+"\n\nUse /menu to reconnect the interactive menu, or /help and /file.",{},s.html);return;}
   await rich(env,chat,s.text,{reply_markup:markup},s.html);
 }
 async function handleCallback(env,q){
   if(!q?.id||q.message?.chat?.type!=="private"||q.from?.id!==q.message.chat.id)return;
   const data=String(q.data||"");
   const retry=data.match(/^v4:retry:(video|file):([A-Za-z0-9_-]{1,40})$/);
-  const page=data.match(/^v[34]:(menu|download|video|file|help|limits|ping|about|privacy|stats|close)$/)?.[1];
+  const page=data.match(/^v[34]:(menu|download|video|file|help|features|limits|ping|about|privacy|stats|close)$/)?.[1];
   await telegram(env,"answerCallbackQuery",{callback_query_id:q.id});
   callbackReady=true;
   if(retry){await processUpdate(env,{message:{chat:q.message.chat,from:q.from,text:"/"+retry[1]+" https://www.instagram.com/reel/"+retry[2]+"/"}});return;}
