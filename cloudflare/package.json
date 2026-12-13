@@ -1,0 +1,21 @@
+{
+  "name": "yash-instagram-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "cf build",
+    "deploy": "cf deploy"
+  },
+  "dependencies": {
+    "@jerrycoder/instagram-api": "2.5.9"
+  },
+  "devDependencies": {
+    "cf": "latest",
+    "vite": "^8.0.0",
+    "@cloudflare/vite-plugin": "^2.0.0"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}
