@@ -63,10 +63,12 @@ async function processUpdate(env,update) {
 const setupHTML = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Telegram bot setup</title><body style="font:16px system-ui;max-width:480px;margin:48px auto;padding:20px;background:#111827;color:#eee"><h1>Telegram bot setup</h1><p>First add TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET as Cloudflare Worker secrets. Enter your webhook secret below to activate the webhook. Never enter your bot token here.</p><form method="post" action="/telegram/setup"><label for="secret">Webhook secret</label><p><input id="secret" name="secret" type="password" required minlength="32" maxlength="256" autocomplete="off" style="width:100%;padding:12px;box-sizing:border-box"></p><button type="submit" style="padding:12px">Activate bot</button></form></body></html>';
 async function botRoutes(request,env,ctx,u) {
   if (u.pathname===SETUP_PATH) {
-    if (request.method==="GET") return new Response(setupHTML,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+    if (request.method==="GET") return new Response(setupHTML,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
     if (request.method!=="POST") return json({ok:false},405);
     if (!configured(env)) return json({ok:false,error:"Configure both Worker secrets first"},503);
-    if (request.headers.get("Origin")!==ORIGIN) return json({ok:false,error:"Forbidden"},403);
+    const origin = request.headers.get("Origin");
+    // Privacy settings can suppress Origin. The setup secret is still mandatory.
+    if (origin && origin !== "null" && origin !== ORIGIN) return json({ok:false,error:"Forbidden origin"},403);
     if (!request.headers.get("Content-Type")?.startsWith("application/x-www-form-urlencoded") || Number(request.headers.get("Content-Length")||0)>2048) return json({ok:false},400);
     let secret; try{const raw=await request.text();if(raw.length>2048)return json({ok:false},413);secret=new URLSearchParams(raw).get("secret");}catch{return json({ok:false},400);}
     if (!await sameSecret(secret,env.TELEGRAM_WEBHOOK_SECRET)) return json({ok:false,error:"Invalid setup secret"},403);
