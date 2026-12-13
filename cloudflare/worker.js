@@ -146,9 +146,9 @@ async function uploadReelFile(env,chat,url,mode="video",replyId) {
 
 
 
-const BOT_RELEASE="4.0";
+const BOT_RELEASE="4.1";
 const BOT_COMMANDS=[{command:"start",description:"Open dashboard"},{command:"menu",description:"Main dashboard"},{command:"help",description:"Download guide"},{command:"limits",description:"Transfer limits"},{command:"ping",description:"Bot status"},{command:"about",description:"About the bot"},{command:"retry",description:"Reply to a Reel link to retry"},{command:"privacy",description:"Privacy information"},{command:"file",description:"Send Reel as an MP4 document"},{command:"video",description:"Send Reel as a playable video"},{command:"stats",description:"Temporary session statistics"}];
-const BOT_MENU={keyboard:[[{text:"📥 Download"},{text:"📖 Help"}],[{text:"⚡ Status"},{text:"📦 Limits"}],[{text:"ℹ️ About"},{text:"🏠 Menu"}]],resize_keyboard:true,input_field_placeholder:"Paste an Instagram Reel link"};
+const clearedKeyboards=new Map();
 const activeChats=new Set(),recentUpdates=new Map(),recentChats=new Map();
 const deliveredFiles=new Map(),sessionStats=new Map();
 const statFor=chat=>sessionStats.get(chat)||{success:0,failed:0,bytes:0};
@@ -161,9 +161,26 @@ let commandsRegistered=false,callbackReady=false,menuRegistration,profileRegiste
 const htmlEscape=s=>String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 const replyTo=id=>Number.isSafeInteger(id)?{reply_parameters:{message_id:id,allow_sending_without_reply:true}}:{};
 function remember(map,key,now){map.set(key,now);if(map.size>512)map.delete(map.keys().next().value);}
-const button=(text,page,style)=>({text,callback_data:"v4:"+page,...(style?{style}:{})});
-function inlineMenu(page){return {inline_keyboard:page==="menu"?[[button("📥 Download","download","success")],[button("📖 Guide","help","primary"),button("📦 Limits","limits")],[button("⚡ Status","ping"),button("ℹ️ About","about")],[button("🔐 Privacy","privacy"),button("📊 Session","stats")],[{text:"🌐 Open downloader",web_app:{url:ORIGIN}}]]:[[button("🏠 Main menu","menu","primary"),button("📥 Download","download","success")]]};}
-function plainButtons(markup){if(!markup?.inline_keyboard)return markup;return {inline_keyboard:markup.inline_keyboard.map(row=>row.map(({style,...rest})=>rest))};}
+const button=(text,page,style="primary")=>({text,callback_data:"v4:"+page,style});
+function inlineMenu(page){
+  const home=button("⌂ Main menu","menu","primary");
+  const close=button("✕ Close","close","danger");
+  if(page==="menu")return {inline_keyboard:[
+    [button("⬇ Download Reel","download","success")],
+    [button("▶ Video mode","video","success"),button("📎 File mode","file","primary")],
+    [button("📖 Guide","help"),button("📦 Limits","limits")],
+    [button("⚡ Status","ping"),button("📊 Session","stats")],
+    [button("🔐 Privacy","privacy"),button("ℹ About","about")],
+    [{text:"🌐 Open downloader",web_app:{url:ORIGIN},style:"primary"}],
+    [close]
+  ]};
+  return {inline_keyboard:[[button("⬇ Download Reel","download","success")],[home,close]]};
+}
+async function removeOldKeyboard(env,chat){
+  if(Date.now()-(clearedKeyboards.get(chat)||0)<600000)return;
+  const result=await telegramRequest(env,"sendMessage",{chat_id:chat,text:"✦ New inline dashboard",reply_markup:{remove_keyboard:true},disable_notification:true});
+  if(result.ok)remember(clearedKeyboards,chat,Date.now());
+}
 function richHTML(text){
   const lines=text.split("\n");const title=lines.shift()||"";
   return "<h2>"+title+"</h2>"+lines.join("\n").split(/\n+/).filter(Boolean).map(s=>"<p>"+s+"</p>").join("")+"<hr/><footer>YASH • Cloudflare Edition</footer>";
@@ -175,7 +192,7 @@ async function rich(env,chat,text,extra={},nativeHtml){
   if(r.ok)return {...r.result,__native:true};
   if(!explicitFailure(r))return null;
   const fallback={...extra,parse_mode:"HTML"};
-  if(fallback.reply_markup)fallback.reply_markup=plainButtons(fallback.reply_markup);
+  // Preserve modern button styles even when native rich message is unavailable.
   return message(env,chat,text,fallback);
 }
 async function progress(env,chat,status,text,markup){
@@ -210,33 +227,37 @@ async function registerMenu(env){
 }
 function screen(page,name,chat){
   const title="🎬 YASH REEL DOWNLOADER";
-  if(page==="menu")return {text:title+"\n<b>V4.0 • Native Rich Messages</b>\n\nWelcome, <b>"+htmlEscape(name)+"</b>!\n\nSend an authorized public Instagram Reel URL. Receive the MP4 right here.\n\nChoose an option below.",html:"<h1>"+title+"</h1><p><mark>V4.0 • Cloudflare Edition</mark></p><hr/><p>Welcome, <b>"+htmlEscape(name)+"</b>!</p><p>Paste an authorized public Instagram Reel URL to receive the MP4 in this chat.</p><table bordered><tr><th>Delivery</th><th>Format</th></tr><tr><td>Direct chat</td><td>MP4</td></tr><tr><td>Progress</td><td>3 stages</td></tr></table><details><summary>Quick guide</summary><p>Copy the Reel link, paste it here, and check the transfer status.</p></details><footer>Choose an option below</footer>"};
+  if(page==="menu")return {text:title+"\n<b>V4.1 • Native Rich Messages</b>\n\nWelcome, <b>"+htmlEscape(name)+"</b>!\n\nSend an authorized public Instagram Reel URL. Receive the MP4 right here.\n\nChoose an option below.",html:"<h1>"+title+"</h1><p><mark>V4.1 • Cloudflare Edition</mark></p><hr/><p>Welcome, <b>"+htmlEscape(name)+"</b>!</p><p>Paste an authorized public Instagram Reel URL to receive the MP4 in this chat.</p><table bordered><tr><th>Delivery</th><th>Format</th></tr><tr><td>Direct chat</td><td>MP4</td></tr><tr><td>Progress</td><td>3 stages</td></tr></table><details><summary>Quick guide</summary><p>Copy the Reel link, paste it here, and check the transfer status.</p></details><footer>Choose an option below</footer>"};
+  if(page==="video")return {text:"▶ <b>VIDEO MODE</b>\nSend /video followed by your authorized public Reel URL. The normal pasted link also uses playable video mode."};
+  if(page==="file")return {text:"📎 <b>FILE MODE</b>\nSend /file followed by your authorized public Reel URL to receive the MP4 as a document."};
   if(page==="download")return {text:"📥 <b>READY TO DOWNLOAD</b>\nPaste a public Instagram Reel link you own or have permission to save.\n<code>https://www.instagram.com/reel/…</code>"};
   if(page==="help")return {text:"📖 <b>DOWNLOAD GUIDE</b>\n1. Copy your authorized public Reel URL.\n2. Paste it here.\n3. Receive the MP4.\n\nReply to the original Reel with /retry if it fails.",html:"<h2>📖 Download guide</h2><ol><li>Copy an authorized public Reel link.</li><li>Paste it in this chat.</li><li>Receive the MP4 directly.</li></ol><details><summary>Troubleshooting</summary><p>Check the URL, try a shorter video, or reply to the original link with /retry.</p></details>"};
   if(page==="limits")return {text:"📦 <b>TRANSFER LIMITS</b>\nKnown size: 49 MB\nUnknown size: 16 MB\nPublic Reels only.\nSlow transfers may fail.",html:"<h2>📦 Transfer limits</h2><table bordered striped><tr><th>Transfer</th><th>Limit</th></tr><tr><td>Known file size</td><td>49 MB</td></tr><tr><td>Unknown size</td><td>16 MB</td></tr><tr><td>Input</td><td>Public Reels</td></tr></table><footer>Provider and runtime timeouts can apply.</footer>"};
-  if(page==="ping")return {text:"⚡ <b>SYSTEM STATUS</b>\nBot: Online\nRuntime: Cloudflare Workers\nVersion: 3.0\nDelivery: Direct MP4\nThis tests the bot, not media availability."};
+  if(page==="ping")return {text:"⚡ <b>SYSTEM STATUS</b>\nBot: Online\nRuntime: Cloudflare Workers\nVersion: 4.1\nDelivery: Direct MP4\nThis tests the bot, not media availability."};
   if(page==="stats"){const s=statFor(chat);return {text:"📊 <b>SESSION STATISTICS</b>\nSuccessful: "+s.success+"\nFailed: "+s.failed+"\nDelivered: "+(s.bytes/1000000).toFixed(2)+" MB\n\n<i>Temporary per-instance data; resets when the Worker restarts.</i>"};}
   if(page==="privacy")return {text:"🔐 <b>PRIVACY</b>\nThe bot processes the Reel URL and Telegram chat ID to deliver the video. It retains short-lived file references and session counters in Worker memory, without a persistent download-history database. Telegram and the media provider process requests under their own policies. Only share authorized public content."};
-  return {text:"ℹ️ <b>ABOUT YASH</b>\nVersion 4.0 • Cloudflare Workers\nNative rich messages with HTML fallback.\nIndependent tool for authorized public content."};
+  return {text:"ℹ️ <b>ABOUT YASH</b>\nVersion 4.1 • Cloudflare Workers\nNative rich messages with HTML fallback.\nIndependent tool for authorized public content."};
 }
 async function showScreen(env,chat,page,name,edit){
-  const s=screen(page,name,chat),markup=callbackReady?inlineMenu(page):BOT_MENU;
-  if(edit?.message_id&&callbackReady){
+  const s=screen(page,name,chat),markup=inlineMenu(page);
+  if(edit?.message_id){
     const payload=edit.rich_message?{rich_message:{html:s.html||richHTML(s.text)}}:{text:s.text,parse_mode:"HTML",link_preview_options:{is_disabled:true}};
     const result=await telegramRequest(env,"editMessageText",{chat_id:chat,message_id:edit.message_id,reply_markup:markup,...payload});
-    if(result.ok)return;
+    if(result.ok||!explicitFailure(result))return;
   }
+  if(!callbackReady){await rich(env,chat,s.text+"\n\nUse /menu to reconnect the interactive menu, or /help and /file.",{},s.html? s.html+"<p>Use /menu to reconnect the interactive menu.</p>":undefined);return;}
   await rich(env,chat,s.text,{reply_markup:markup},s.html);
 }
 async function handleCallback(env,q){
   if(!q?.id||q.message?.chat?.type!=="private"||q.from?.id!==q.message.chat.id)return;
   const data=String(q.data||"");
   const retry=data.match(/^v4:retry:(video|file):([A-Za-z0-9_-]{1,40})$/);
-  const page=data.match(/^v[34]:(menu|download|help|limits|ping|about|privacy|stats)$/)?.[1];
+  const page=data.match(/^v[34]:(menu|download|video|file|help|limits|ping|about|privacy|stats|close)$/)?.[1];
   await telegram(env,"answerCallbackQuery",{callback_query_id:q.id});
   callbackReady=true;
   if(retry){await processUpdate(env,{message:{chat:q.message.chat,from:q.from,text:"/"+retry[1]+" https://www.instagram.com/reel/"+retry[2]+"/"}});return;}
   if(!page)return;
+  if(page==="close"){await telegram(env,"deleteMessage",{chat_id:q.message.chat.id,message_id:q.message.message_id});return;}
   await showScreen(env,q.message.chat.id,page,String(q.from?.first_name||"there").slice(0,64),q.message);
 }
 async function processUpdate(env,update){
@@ -252,7 +273,8 @@ async function processUpdate(env,update){
   const cmd=(text.match(/^\/([a-z]+)(?:@\w+)?(?:\s|$)/i)?.[1]||"").toLowerCase();
   const page=({start:"menu",menu:"menu",help:"help",limits:"limits",ping:"ping",about:"about",privacy:"privacy",download:"download",stats:"stats"})[cmd]||({"🏠 Menu":"menu","📖 Help":"help","📦 Limits":"limits","⚡ Status":"ping","ℹ️ About":"about","📥 Download":"download"})[text];
   if(page){
-    if(page==="menu")await registerMenu(env);
+    if(page==="menu"){await removeOldKeyboard(env,chat);}
+    await registerMenu(env);
     await showScreen(env,chat,page,String(m.from?.first_name||"there").slice(0,64));
     return;
   }
